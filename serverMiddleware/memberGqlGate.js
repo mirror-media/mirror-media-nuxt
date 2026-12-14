@@ -92,6 +92,72 @@ function getUidFromAuthHeader(authHeader) {
   }
 }
 
+// Fields the website selects on member/subscription/payment. The selection set is
+// validated against this allowlist so a nested relationship that fans out to other
+// members (e.g. member -> group -> member, which an ACL-off Israfel would not
+// filter) cannot be reached by selecting it under an own-scoped root query.
+const ALLOWED_SELECTION_FIELDS = new Set([
+  // member
+  'id',
+  'firebaseId',
+  'email',
+  'type',
+  'tos',
+  'name',
+  'gender',
+  'birthday',
+  'phone',
+  'country',
+  'city',
+  'district',
+  'address',
+  // subscription (relationship + fields)
+  'subscription',
+  'orderNumber',
+  'frequency',
+  'periodFirstDatetime',
+  'postId',
+  'paymentMethod',
+  'oneTimeEndDatetime',
+  'isActive',
+  'periodEndDatetime',
+  'periodNextPayDatetime',
+  'isCanceled',
+  'nextFrequency',
+  'changePlanDatetime',
+  'note',
+  'linePayStatus',
+  // payments (relationships + fields)
+  'newebpayPayment',
+  'paymentTime',
+  'amount',
+  'cardInfoLastFour',
+  'createdAt',
+  'status',
+  'linepayPayment',
+  'payInfoMethod',
+  'transactionTime',
+  'maskedCreditCardNumber',
+  'returnCode',
+  'googlePlayPayment',
+  'transactionDatetime',
+])
+
+// Recursively require every selected field to be in the allowlist, and reject
+// fragment spreads / inline fragments (which could otherwise hide a disallowed
+// field such as group). Nested arguments are not inspected — relationship fields
+// only fan out within the caller's own subtree.
+function isSelectionAllowed(selectionSet) {
+  if (!selectionSet) return true
+  for (const selection of selectionSet.selections) {
+    if (selection.kind !== Kind.FIELD) return false
+    const name = selection.name.value
+    if (name !== '__typename' && !ALLOWED_SELECTION_FIELDS.has(name)) return false
+    if (!isSelectionAllowed(selection.selectionSet)) return false
+  }
+  return true
+}
+
 export function evaluateMemberSubscriptionRequest(body, uid) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     return { reason: 'body-not-single-object' }
@@ -152,6 +218,12 @@ export function evaluateMemberSubscriptionRequest(body, uid) {
   }
   if (!hasOnlyKeys(args, rule.argNames) || !rule.allowArgs(args, uid)) {
     return { reason: 'arguments-not-allowed', rootField }
+  }
+
+  // Restrict the selection set to allowlisted fields so a nested relationship that
+  // fans out to other members (e.g. group) cannot be read under an own-scoped root.
+  if (!isSelectionAllowed(root.selectionSet)) {
+    return { reason: 'selection-not-allowed', rootField }
   }
 
   // Mutations address a record by id; ownership is confirmed before forwarding.
