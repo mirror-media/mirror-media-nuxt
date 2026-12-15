@@ -10,10 +10,14 @@
 import express from 'express'
 import { ISRAFEL_ORIGIN } from '../configs/config.js'
 import requestAuthentication from '../serverMiddleware/requestAuthentication.js'
+import memberGqlGate from '../serverMiddleware/memberGqlGate.js'
 import { createProxy } from './helpers'
 
 const app = express()
 app.use(requestAuthentication())
+// S2-25: only allowlisted, caller-scoped documents may reach Israfel (previously
+// any valid token could forward arbitrary documents). See memberGqlGate.js.
+app.use(memberGqlGate())
 app.use('/', createProxy(`${ISRAFEL_ORIGIN}/api/graphql/member`))
 
 module.exports = app
